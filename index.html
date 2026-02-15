@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>CORE SURVIVOR</title>
+
+<style>
+body{
+margin:0;
+overflow:hidden;
+background:#111;
+font-family:Arial;
+color:white;
+}
+
+canvas{ display:block; }
+
+#menu,.panel{
+position:absolute;
+top:50%;
+left:50%;
+transform:translate(-50%,-50%);
+text-align:center;
+}
+
+.panel{
+display:none;
+background:#222;
+padding:20px;
+border-radius:10px;
+}
+
+button{
+padding:10px;
+margin:5px;
+font-size:18px;
+cursor:pointer;
+}
+
+#hud{
+position:absolute;
+top:10px;
+left:10px;
+}
+
+#ranking{
+position:absolute;
+top:10px;
+right:10px;
+text-align:right;
+}
+
+#joystickBase{
+position:fixed;
+bottom:60px;
+left:60px;
+width:140px;
+height:140px;
+background:rgba(255,255,255,0.08);
+border-radius:50%;
+}
+
+#joystickStick{
+position:absolute;
+left:40px;
+top:40px;
+width:60px;
+height:60px;
+background:white;
+border-radius:50%;
+}
+</style>
+</head>
+<body>
+
+<div id="menu">
+<h1>CORE SURVIVOR</h1>
+<button onclick="start()">Jogar</button>
+<button onclick="openSettings()">Settings</button>
+</div>
+
+<div class="panel" id="settingsPanel">
+<h2>Settings</h2>
+
+<button onclick="setDifficulty('easy')">Easy</button>
+<button onclick="setDifficulty('medium')">Medium</button>
+<button onclick="setDifficulty('hard')">Hard</button>
+<button onclick="setDifficulty('impossible')">Impossible</button>
+
+<br><br>
+
+<button onclick="toggleSound()" id="soundBtn">Som ON</button>
+
+<br><br>
+
+<button onclick="closeSettings()">Voltar</button>
+</div>
+
+<div id="hud">
+Score: <span id="score">0</span><br>
+Level: <span id="level">1</span><br>
+Dificuldade: <span id="difficultyLabel">medium</span>
+</div>
+
+<div id="ranking">
+Ranking:<br>
+<div id="rankList"></div>
+</div>
+
+<canvas id="game"></canvas>
+
+<div id="joystickBase">
+<div id="joystickStick"></div>
+</div>
+
+<script>
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=window.innerWidth;
+canvas.height=window.innerHeight;
+
+//// SOUND
+
+let soundEnabled=true;
+
+let bgMusic=new Audio("https://actions.google.com/sounds/v1/ambiences/space_ambience.ogg");
+bgMusic.loop=true;
+bgMusic.volume=0.3;
+
+let hitSound=new Audio("https://actions.google.com/sounds/v1/cartoon/pop.ogg");
+let loseSound=new Audio("https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg");
+let gameOverSound=new Audio("https://actions.google.com/sounds/v1/cartoon/concussive_hit_guitar_boing.ogg");
+
+function playSound(s){
+if(soundEnabled){
+s.currentTime=0;
+s.play();
+}
+}
+
+function toggleSound(){
+soundEnabled=!soundEnabled;
+document.getElementById("soundBtn").innerText="Som "+(soundEnabled?"ON":"OFF");
+if(soundEnabled) bgMusic.play();
+else bgMusic.pause();
+}
+
+//// GAME STATE
+
+let running=false;
+let difficulty="medium";
+
+//// PLAYER
+
+let player={
+x:canvas.width/2,
+y:canvas.height/2,
+size:20,
+dx:0,
+dy:0
+};
+
+//// ARRAYS
+
+let enemies=[];
+let killers=[];
+let yellowBoxes=[];
+let greenBoxes=[];
+let miniGreenBoxes=[];
+let blackXBoxes=[];
+
+let score=0;
+let level=1;
+
+//// FREEZE SYSTEM
+
+let freezeTime=0;
+let lastBlackXSpawn=0;
+
+//// DIFFICULTY
+
+function setDifficulty(d){
+difficulty=d;
+document.getElementById("difficultyLabel").innerText=d;
+}
+
+//// CLASSES
+
+class Enemy{
+constructor(){
+this.x=Math.random()*canvas.width;
+this.y=-50;
+this.size=20;
+this.speed=2;
+}
+update(){
+let dx=player.x-this.x;
+let dy=player.y-this.y;
+let dist=Math.sqrt(dx*dx+dy*dy);
+this.x+=dx/dist*this.speed;
+this.y+=dy/dist*this.speed;
+}
+draw(){
+ctx.fillStyle="red";
+ctx.fillRect(this.x,this.y,this.size,this.size);
+}
+}
+
+class Killer{
+constructor(){
+this.x=Math.random()*canvas.width;
+this.y=-50;
+this.size=25;
+this.speed=3;
+}
+update(){ this.y+=this.speed; }
+draw(){
+ctx.fillStyle="black";
+ctx.fillRect(this.x,this.y,this.size,this.size);
+}
+}
+
+class Yellow{
+constructor(){
+this.x=Math.random()*canvas.width;
+this.y=-50;
+this.size=22;
+this.speed=3;
+}
+update(){
+this.y+=this.speed;
+}
+draw(){
+ctx.fillStyle="yellow";
+ctx.fillRect(this.x,this.y,this.size,this.size);
+}
+}
+
+class GreenBox{
+constructor(){
+this.angle=0;
+this.radius=200;
+this.timer=0;
+this.size=30;
+}
+update(){
+this.angle+=0.03;
+this.timer++;
+this.x=canvas.width/2+Math.cos(this.angle)*this.radius;
+this.y=canvas.height/2+Math.sin(this.angle)*this.radius;
+
+if(this.timer>240){
+explodeGreen(this.x,this.y);
+playSound(loseSound);
+this.dead=true;
+}
+}
+draw(){
+ctx.fillStyle="lime";
+ctx.fillRect(this.x,this.y,this.size,this.size);
+}
+}
+
+class MiniGreen{
+constructor(x,y,angle){
+this.x=x;
+this.y=y;
+this.size=12;
+this.vx=Math.cos(angle)*4;
+this.vy=Math.sin(angle)*4;
+}
+update(){
+this.x+=this.vx;
+this.y+=this.vy;
+}
+draw(){
+ctx.fillStyle="green";
+ctx.fillRect(this.x,this.y,this.size,this.size);
+}
+}
+
+//// BLACK X BOX
+
+class BlackXBox{
+constructor(){
+this.x=Math.random()*canvas.width;
+this.y=-50;
+this.size=28;
+this.speed=2.5;
+}
+update(){
+this.y+=this.speed;
+}
+draw(){
+ctx.fillStyle="black";
+ctx.fillRect(this.x,this.y,this.size,this.size);
+
+ctx.strokeStyle="white";
+ctx.lineWidth=3;
+
+ctx.beginPath();
+ctx.moveTo(this.x+5,this.y+5);
+ctx.lineTo(this.x+this.size-5,this.y+this.size-5);
+ctx.moveTo(this.x+this.size-5,this.y+5);
+ctx.lineTo(this.x+5,this.y+this.size-5);
+ctx.stroke();
+}
+}
+
+//// SPAWN
+
+function spawn(){
+
+if(Math.random()<0.03) enemies.push(new Enemy());
+
+if(Math.random()<0.02) killers.push(new Killer());
+
+if(difficulty!=="easy" && Math.random()<0.02)
+yellowBoxes.push(new Yellow());
+
+if((difficulty==="hard"||difficulty==="impossible")
+&&greenBoxes.length===0
+&&Math.random()<0.005)
+greenBoxes.push(new GreenBox());
+
+if(Date.now()-lastBlackXSpawn>10000){
+blackXBoxes.push(new BlackXBox());
+lastBlackXSpawn=Date.now();
+}
+
+}
+
+function explodeGreen(x,y){
+for(let i=0;i<8;i++)
+miniGreenBoxes.push(new MiniGreen(x,y,i*Math.PI/4));
+}
+
+//// UPDATE
+
+function update(){
+
+if(!running)return;
+
+if(freezeTime>0){
+freezeTime--;
+}else{
+player.x+=player.dx;
+player.y+=player.dy;
+}
+
+spawn();
+
+enemies.forEach((e,i)=>{
+e.update();
+if(collide(player,e)){
+score+=10;
+playSound(hitSound);
+enemies.splice(i,1);
+}
+});
+
+killers.forEach(k=>{
+k.update();
+if(collide(player,k)) gameOver();
+});
+
+yellowBoxes.forEach((y,i)=>{
+y.update();
+if(collide(player,y)){
+score=Math.floor(score/2);
+playSound(loseSound);
+yellowBoxes.splice(i,1);
+}
+});
+
+miniGreenBoxes.forEach((m,i)=>{
+m.update();
+if(collide(player,m)){
+score=Math.floor(score*0.25);
+playSound(loseSound);
+miniGreenBoxes.splice(i,1);
+}
+});
+
+greenBoxes.forEach((g,i)=>{
+g.update();
+if(g.dead) greenBoxes.splice(i,1);
+});
+
+blackXBoxes.forEach((b,i)=>{
+b.update();
+if(collide(player,b)){
+freezeTime=120;
+player.dx=0;
+player.dy=0;
+blackXBoxes.splice(i,1);
+playSound(loseSound);
+}
+});
+
+level=1+Math.floor(score/200);
+
+document.getElementById("score").innerText=score;
+document.getElementById("level").innerText=level;
+
+}
+
+//// DRAW
+
+function draw(){
+
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ctx.fillStyle="cyan";
+ctx.fillRect(player.x,player.y,player.size,player.size);
+
+enemies.forEach(e=>e.draw());
+killers.forEach(k=>k.draw());
+yellowBoxes.forEach(y=>y.draw());
+greenBoxes.forEach(g=>g.draw());
+miniGreenBoxes.forEach(m=>m.draw());
+blackXBoxes.forEach(b=>b.draw());
+
+}
+
+function loop(){
+update();
+draw();
+requestAnimationFrame(loop);
+}
+
+loop();
+
+//// COLLISION
+
+function collide(a,b){
+return a.x<b.x+b.size &&
+a.x+a.size>b.x &&
+a.y<b.y+b.size &&
+a.y+a.size>b.y;
+}
+
+//// GAME OVER
+
+function gameOver(){
+running=false;
+playSound(gameOverSound);
+bgMusic.pause();
+setTimeout(()=>{
+alert("Game Over\nScore: "+score);
+saveRank(score);
+location.reload();
+},200);
+}
+
+//// START
+
+function start(){
+document.getElementById("menu").style.display="none";
+running=true;
+if(soundEnabled) bgMusic.play();
+}
+
+//// SETTINGS
+
+function openSettings(){
+menu.style.display="none";
+settingsPanel.style.display="block";
+}
+
+function closeSettings(){
+menu.style.display="block";
+settingsPanel.style.display="none";
+}
+
+//// JOYSTICK
+
+const base=document.getElementById("joystickBase");
+const stick=document.getElementById("joystickStick");
+
+let active=false;
+
+base.addEventListener("touchstart",()=>active=true);
+
+base.addEventListener("touchmove",(e)=>{
+
+if(!active)return;
+
+const rect=base.getBoundingClientRect();
+
+const t=e.touches[0];
+
+let x=t.clientX-rect.left-70;
+let y=t.clientY-rect.top-70;
+
+let max=50;
+
+let dist=Math.sqrt(x*x+y*y);
+
+if(dist>max){
+x=x/dist*max;
+y=y/dist*max;
+}
+
+stick.style.left=(x+40)+"px";
+stick.style.top=(y+40)+"px";
+
+player.dx=x*0.15;
+player.dy=y*0.15;
+
+});
+
+base.addEventListener("touchend",()=>{
+active=false;
+player.dx=0;
+player.dy=0;
+stick.style.left="40px";
+stick.style.top="40px";
+});
+
+//// RANKING
+
+function saveRank(s){
+
+let ranks=JSON.parse(localStorage.getItem("rank")||"[]");
+
+ranks.push(s);
+
+ranks.sort((a,b)=>b-a);
+
+ranks=ranks.slice(0,5);
+
+localStorage.setItem("rank",JSON.stringify(ranks));
+
+showRank();
+
+}
+
+function showRank(){
+
+let ranks=JSON.parse(localStorage.getItem("rank")||"[]");
+
+let html="";
+
+ranks.forEach((r,i)=>{
+html+=(i+1)+": "+r+"<br>";
+});
+
+document.getElementById("rankList").innerHTML=html;
+
+}
+
+showRank();
+
+</script>
+</body>
+</html>
